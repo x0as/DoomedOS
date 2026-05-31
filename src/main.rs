@@ -4,8 +4,7 @@
 use core::panic::PanicInfo;
 
 mod vga;
-
-// ── Limine Protocol Constants ──────────────────────────────────
+mod bad_apple;
 
 const LIMINE_COMMON_MAGIC: u64 = 0xc7b1dd30df4c8b88;
 const LIMINE_COMMON_MAGIC2: u64 = 0x0a82e883a194f07b;
@@ -15,8 +14,6 @@ struct LimineId {
     magic: [u64; 2],
     id: [u64; 2],
 }
-
-// ── Base Revision Request ──────────────────────────────────────
 
 #[repr(C, packed)]
 struct LimineBaseRevision {
@@ -35,8 +32,6 @@ static LIMINE_BASE_REVISION: LimineBaseRevision = LimineBaseRevision {
     revision: 0,
     response: 0,
 };
-
-// ── Framebuffer Request ────────────────────────────────────────
 
 #[repr(C, packed)]
 struct LimineFramebuffer {
@@ -58,7 +53,7 @@ struct LimineFramebuffer {
 struct LimineFramebufferResponse {
     revision: u64,
     framebuffer_count: u64,
-    framebuffers: u64, // pointer to array of LimineFramebuffer pointers
+    framebuffers: u64,
 }
 
 #[repr(C, packed)]
@@ -79,15 +74,11 @@ static LIMINE_FRAMEBUFFER_REQUEST: LimineFramebufferRequest = LimineFramebufferR
     response: 0,
 };
 
-// ── Panic Handler ──────────────────────────────────────────────
-
 #[panic_handler]
 fn panic(_info: &PanicInfo) -> ! {
     serial_write("KERNEL PANIC!\n");
     loop {}
 }
-
-// ── x86 Port I/O ──────────────────────────────────────────────
 
 fn outb(port: u16, val: u8) {
     unsafe {
@@ -102,8 +93,6 @@ fn inb(port: u16) -> u8 {
         val
     }
 }
-
-// ── Serial Port (COM1) ────────────────────────────────────────
 
 fn serial_init() {
     outb(0x3F9, 0x00);
@@ -126,14 +115,8 @@ fn serial_write(s: &str) {
     }
 }
 
-// ── Built-in 8x8 Bitmap Font (ASCII 32-126) ──────────────────
-
 const FONT_WIDTH: u64 = 8;
 const FONT_HEIGHT: u64 = 16;
-
-// A minimal 8x16 font. Each character is 16 bytes (one byte per row).
-// Only includes the characters needed for the banner + some extras.
-// Characters not defined fall back to a filled block.
 
 fn get_char_glyph(c: char) -> [u8; 16] {
     match c {
@@ -232,11 +215,30 @@ fn get_char_glyph(c: char) -> [u8; 16] {
         '|' => [0x00,0x00,0x18,0x18,0x18,0x18,0x00,0x18,0x18,0x18,0x18,0x18,0x00,0x00,0x00,0x00],
         '}' => [0x00,0x00,0x70,0x18,0x18,0x18,0x0E,0x18,0x18,0x18,0x18,0x70,0x00,0x00,0x00,0x00],
         '~' => [0x00,0x00,0x76,0xDC,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00],
+        '\u{00B7}' => [0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x18,0x18,0x00,0x00,0x00,0x00,0x00,0x00,0x00],
+        '\u{201A}' => [0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x18,0x18,0x30,0x00,0x00,0x00],
+        '\u{00B4}' => [0x00,0x00,0x0C,0x18,0x30,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00],
+        '\u{00AF}' => [0x00,0x00,0x00,0x7E,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00],
+        '\u{00B8}' => [0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x18,0x08,0x1C,0x00,0x00,0x00],
+        '\u{201E}' => [0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x6C,0x6C,0xD8,0x00,0x00,0x00],
+        '\u{00B0}' => [0x00,0x00,0x38,0x6C,0x6C,0x38,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00],
+        '\u{2018}' => [0x00,0x0C,0x18,0x30,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00],
+        '\u{2019}' => [0x00,0x30,0x18,0x0C,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00],
+        '\u{201C}' => [0x00,0x00,0x6C,0x6C,0x36,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00],
+        '\u{201D}' => [0x00,0x00,0x36,0x36,0x6C,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00],
+        '\u{00B2}' => [0x00,0x00,0x38,0x04,0x18,0x20,0x3C,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00],
+        '\u{00B3}' => [0x00,0x00,0x38,0x04,0x18,0x04,0x38,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00],
+        '\u{2013}' => [0x00,0x00,0x00,0x00,0x00,0x00,0x7E,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00],
+        '\u{2026}' => [0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x54,0x54,0x54,0x00,0x00,0x00],
+        '\u{00A7}' => [0x00,0x00,0x3C,0x66,0x60,0x38,0x6C,0x66,0x0C,0x18,0x66,0x3C,0x00,0x00,0x00,0x00],
+        '\u{00A9}' => [0x00,0x00,0x38,0x44,0x82,0xBA,0xA2,0xA2,0xBA,0x82,0x44,0x38,0x00,0x00,0x00,0x00],
+        '\u{00AE}' => [0x00,0x00,0x38,0x44,0xBA,0x92,0xBA,0x92,0x44,0x38,0x00,0x00,0x00,0x00,0x00,0x00],
+        '\u{2122}' => [0x00,0x00,0xFE,0x92,0x92,0x92,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00],
         _   => [0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF],
     }
 }
 
-// ── Framebuffer Text Renderer ──────────────────────────────────
+const BLACK_HOLE_ART: &str = include_str!("blackhole_art.txt");
 
 static mut FB_ADDR: u64 = 0;
 static mut FB_WIDTH: u64 = 0;
@@ -251,7 +253,6 @@ fn init_framebuffer() {
     unsafe {
         serial_write("FB: Checking framebuffer request...\n");
         let resp_ptr = LIMINE_FRAMEBUFFER_REQUEST.response;
-        let mut buf = [0u8; 32];
         
         serial_write("FB: response ptr = ");
         serial_write_u64_hex(resp_ptr);
@@ -272,7 +273,6 @@ fn init_framebuffer() {
             return;
         }
 
-        // Read first framebuffer pointer from the array
         let fb_ptr_addr = fb_resp.framebuffers as *const u64;
         let fb_ptr = core::ptr::read_unaligned(fb_ptr_addr);
         serial_write("FB: framebuffer[0] ptr = ");
@@ -303,7 +303,6 @@ fn init_framebuffer() {
         serial_write_u64_hex(FB_BPP as u64);
         serial_write("\n");
 
-        // Clear screen to black
         for y in 0..FB_HEIGHT {
             for x in 0..FB_WIDTH {
                 put_pixel(x, y, 0, 0, 0);
@@ -319,7 +318,6 @@ fn put_pixel(x: u64, y: u64, r: u8, g: u8, b: u8) {
         let bytes_per_pixel = (FB_BPP as u64) / 8;
         let offset = y * FB_PITCH + x * bytes_per_pixel;
         let pixel = (FB_ADDR as *mut u8).add(offset as usize);
-        // Assume BGRA byte order (standard for Limine/UEFI)
         core::ptr::write_volatile(pixel, b);
         core::ptr::write_volatile(pixel.add(1), g);
         core::ptr::write_volatile(pixel.add(2), r);
@@ -341,6 +339,45 @@ fn draw_char(c: char, px: u64, py: u64, r: u8, g: u8, b: u8) {
     }
 }
 
+fn draw_char_scaled(c: char, px: u64, py: u64, r: u8, g: u8, b: u8, scale: u64) {
+    let glyph = get_char_glyph(c);
+    for row in 0..16u64 {
+        let bits = glyph[row as usize];
+        for col in 0..8u64 {
+            if bits & (0x80 >> col) != 0 {
+                for sy in 0..scale {
+                    for sx in 0..scale {
+                        put_pixel(px + col * scale + sx, py + row * scale + sy, r, g, b);
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn draw_braille_char(c: char, px: u64, py: u64, r: u8, g: u8, b: u8) {
+    let cp = c as u32;
+    if cp < 0x2800 || cp > 0x28FF { return; }
+    let p = (cp - 0x2800) as u8;
+    if p == 0 { return; }
+
+    let bits: [(u8, u64, u64); 8] = [
+        (0x01, 0, 0), (0x02, 0, 1), (0x04, 0, 2), (0x08, 1, 0),
+        (0x10, 1, 1), (0x20, 1, 2), (0x40, 0, 3), (0x80, 1, 3),
+    ];
+    for &(bit, col, row) in &bits {
+        if p & bit != 0 {
+            let x0 = if col == 0 { 0 } else { 5 };
+            let y0 = row * 4;
+            for dy in 0..4u64 {
+                for dx in 0..3u64 {
+                    put_pixel(px + x0 + dx, py + y0 + dy, r, g, b);
+                }
+            }
+        }
+    }
+}
+
 fn fb_write_char(c: char) {
     unsafe {
         if !FB_OK { return; }
@@ -349,13 +386,10 @@ fn fb_write_char(c: char) {
             CURSOR_X = 0;
             CURSOR_Y += FONT_HEIGHT;
             if CURSOR_Y + FONT_HEIGHT > FB_HEIGHT {
-                // Scroll: copy everything up by FONT_HEIGHT pixels
-                let bytes_per_pixel = (FB_BPP as u64) / 8;
                 let copy_size = (FB_HEIGHT - FONT_HEIGHT) * FB_PITCH;
                 let src = (FB_ADDR as *const u8).add((FONT_HEIGHT * FB_PITCH) as usize);
                 let dst = FB_ADDR as *mut u8;
                 core::ptr::copy(src, dst, copy_size as usize);
-                // Clear bottom rows
                 let clear_start = (FB_HEIGHT - FONT_HEIGHT) * FB_PITCH;
                 for i in 0..(FONT_HEIGHT * FB_PITCH) {
                     core::ptr::write_volatile((FB_ADDR as *mut u8).add((clear_start + i) as usize), 0);
@@ -365,7 +399,7 @@ fn fb_write_char(c: char) {
             return;
         }
         
-        draw_char(c, CURSOR_X, CURSOR_Y, 0x00, 0xFF, 0x55); // Green text
+        draw_char(c, CURSOR_X, CURSOR_Y, 0x00, 0xFF, 0x55);
         CURSOR_X += FONT_WIDTH;
         
         if CURSOR_X + FONT_WIDTH > FB_WIDTH {
@@ -380,8 +414,6 @@ fn fb_write(s: &str) {
     }
 }
 
-// ── Hex Debug Helpers ──────────────────────────────────────────
-
 fn serial_write_u64_hex(val: u64) {
     serial_write("0x");
     let mut started = false;
@@ -395,35 +427,101 @@ fn serial_write_u64_hex(val: u64) {
     }
 }
 
-// ── Entry Point ────────────────────────────────────────────────
+fn draw_blackhole_banner() {
+    unsafe {
+        if !FB_OK { return; }
+    }
+
+    let scale: u64 = 2;
+    let scaled_w = 8 * scale;
+    let scaled_h = 16 * scale;
+
+    let mut max_cols: u64 = 0;
+    let mut line_count: u64 = 0;
+    let mut cur_cols: u64 = 0;
+    for c in BLACK_HOLE_ART.chars() {
+        if c == '\n' {
+            if cur_cols > max_cols { max_cols = cur_cols; }
+            cur_cols = 0;
+            line_count += 1;
+        } else {
+            cur_cols += 1;
+        }
+    }
+    if cur_cols > 0 {
+        if cur_cols > max_cols { max_cols = cur_cols; }
+        line_count += 1;
+    }
+
+    let bh_width = max_cols * 8;
+    let bh_height = line_count * 16;
+    
+    let total_width = scaled_w + bh_width + 4 * scaled_w;
+    
+    let fb_w = unsafe { FB_WIDTH };
+    let start_x = if fb_w > total_width { (fb_w - total_width) / 2 } else { 0 };
+    let fb_h = unsafe { FB_HEIGHT };
+    let start_y = if fb_h > bh_height { (fb_h - bh_height) / 2 } else { 20 };
+
+    let text_y = start_y + (bh_height - scaled_h) / 2;
+    draw_char_scaled('D', start_x, text_y, 0x00, 0xFF, 0x55, scale);
+
+    let bh_start_x = start_x + scaled_w;
+    let mut cx: u64 = 0;
+    let mut cy: u64 = 0;
+    for c in BLACK_HOLE_ART.chars() {
+        if c == '\n' {
+            cx = 0;
+            cy += 1;
+        } else if c as u32 >= 0x2800 && c as u32 <= 0x28FF {
+            draw_braille_char(c, bh_start_x + cx * 8, start_y + cy * 16, 0x00, 0xFF, 0x55);
+            cx += 1;
+        } else {
+            cx += 1;
+        }
+    }
+
+    let omed_x = bh_start_x + bh_width;
+    let omed_text = "OMED";
+    for (i, ch) in omed_text.chars().enumerate() {
+        draw_char_scaled(ch, omed_x + (i as u64) * scaled_w, text_y, 0x00, 0xFF, 0x55, scale);
+    }
+}
 
 #[no_mangle]
 pub extern "C" fn _start() -> ! {
     serial_init();
     serial_write("\nDoomedOS: _start reached!\n");
     
-    // Initialize framebuffer
     init_framebuffer();
     
     if unsafe { FB_OK } {
         serial_write("FB: Framebuffer initialized, drawing banner...\n");
         
-        fb_write("=========================================\n");
-        fb_write("   ____                    _           \n");
-        fb_write("  |  _ \\  ___  _ __   ___| | ___   ___ \n");
-        fb_write("  | | | |/ _ \\| '_ \\ / _ \\ |/ _ \\ / __|\n");
-        fb_write("  | |_| | (_) | | | |  __/ | (_) | (__ \n");
-        fb_write("  |____/ \\___/|_| |_|\\___|_|\\___/ \\___|\n");
-        fb_write("                                         \n");
-        fb_write("    A from-scratch OS written in Rust\n");
-        fb_write("    Phase 1: Boot & Terminal Output  \n");
-        fb_write("=========================================\n");
-        fb_write("\n");
-        fb_write("Limine has loaded the kernel into memory.\n");
+        draw_blackhole_banner();
+        
+        fb_write("\n\nLimine has loaded the kernel into memory.\n");
         fb_write("Framebuffer output is working.\n");
         fb_write("DoomedOS is alive!\n");
         
         serial_write("FB: Banner drawn successfully.\n");
+        
+        outb(0x43, 0x34);
+        outb(0x40, 0xFF);
+        outb(0x40, 0xFF);
+        let mut last_h: u8 = 0xFF;
+        let mut wraps: u32 = 0;
+        while wraps < 55 {
+            outb(0x43, 0x00);
+            let _l = inb(0x40);
+            let h = inb(0x40);
+            if h != last_h {
+                last_h = h;
+                wraps += 1;
+            }
+        }
+        
+        bad_apple::play();
     } else {
         serial_write("FB: Framebuffer NOT available. Output is serial only.\n");
     }
