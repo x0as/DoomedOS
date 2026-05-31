@@ -1,0 +1,12 @@
+/target/
+/isodir/
+/doomos.iso
+/limine-binary/
+/limine-binary.zip
+/limine.zip
+/rust-rustup/
+/.rust/
+/.rustup/
+*.txt
+qemu_*.txt
+serial_out.txt
