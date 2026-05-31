@@ -1,10 +1,26 @@
 # DoomedOS
 
-A from-scratch operating system written in Rust.
+An educational operating system written from scratch in Rust, built to understand how computers actually work at the lowest level.
 
-## Overview
+## About
 
-DoomedOS is a bare-metal x86_64 operating system that boots via the Limine bootloader. It features direct framebuffer text rendering with a built-in bitmap font and serial port debug output.
+DoomedOS is a bare-metal x86_64 operating system designed as a hands-on learning project. Rather than reading about how operating systems work, DoomedOS is built by implementing every piece from the ground up -- bootloader interaction, memory management, hardware communication, display rendering, and eventually much more.
+
+The goal is to demystify what happens between pressing the power button and seeing pixels on screen. Every component is written to be readable and understandable, not to be clever or optimized. DoomedOS is the kind of project where you learn by building the thing you're trying to study.
+
+## Current State
+
+DoomedOS currently boots via the Limine bootloader, initializes a framebuffer, and renders text directly to the screen using a built-in bitmap font. It also outputs debug information over serial port COM1.
+
+## Roadmap
+
+- Physical and virtual memory management (paging, frame allocator)
+- Interrupt handling and keyboard input
+- A simple shell
+- Filesystem support
+- User-space programs
+- Process scheduling
+- Networking
 
 ## Requirements
 
@@ -28,7 +44,7 @@ This will compile the kernel, create a bootable ISO with Limine, and launch QEMU
 ```
 src/
   main.rs       - Kernel entry point, Limine protocol, framebuffer rendering, serial I/O
-  vga.rs        - VGA text mode definitions (unused, reserved for future use)
+  vga.rs        - VGA text mode definitions (reserved for future use)
 linker.ld       - Higher-half kernel linker script with proper PHDR separation
 limine.conf     - Limine bootloader configuration
 Cargo.toml      - Rust project manifest
