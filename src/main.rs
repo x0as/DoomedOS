@@ -3,7 +3,10 @@
 
 use core::panic::PanicInfo;
 
-mod vga;
+mod font;
+mod fb;
+mod input;
+mod desktop;
 mod bad_apple;
 
 const LIMINE_COMMON_MAGIC: u64 = 0xc7b1dd30df4c8b88;
@@ -80,13 +83,13 @@ fn panic(_info: &PanicInfo) -> ! {
     loop {}
 }
 
-fn outb(port: u16, val: u8) {
+pub fn outb(port: u16, val: u8) {
     unsafe {
         core::arch::asm!("out dx, al", in("dx") port, in("al") val, options(nomem, nostack));
     }
 }
 
-fn inb(port: u16) -> u8 {
+pub fn inb(port: u16) -> u8 {
     unsafe {
         let val: u8;
         core::arch::asm!("in al, dx", in("dx") port, out("al") val, options(nomem, nostack));
@@ -94,7 +97,7 @@ fn inb(port: u16) -> u8 {
     }
 }
 
-fn serial_init() {
+pub fn serial_init() {
     outb(0x3F9, 0x00);
     outb(0x3FB, 0x80);
     outb(0x3F8, 0x01);
@@ -104,317 +107,18 @@ fn serial_init() {
     outb(0x3FC, 0x0B);
 }
 
-fn serial_write_byte(byte: u8) {
+pub fn serial_write_byte(byte: u8) {
     while (inb(0x3FD) & 0x20) == 0 {}
     outb(0x3F8, byte);
 }
 
-fn serial_write(s: &str) {
+pub fn serial_write(s: &str) {
     for byte in s.bytes() {
         serial_write_byte(byte);
     }
 }
 
-const FONT_WIDTH: u64 = 8;
-const FONT_HEIGHT: u64 = 16;
-
-fn get_char_glyph(c: char) -> [u8; 16] {
-    match c {
-        ' ' => [0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00],
-        '!' => [0x00,0x00,0x18,0x3C,0x3C,0x3C,0x18,0x18,0x18,0x00,0x18,0x18,0x00,0x00,0x00,0x00],
-        '"' => [0x00,0x66,0x66,0x66,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00],
-        '#' => [0x00,0x00,0x6C,0x6C,0xFE,0x6C,0x6C,0xFE,0x6C,0x6C,0x00,0x00,0x00,0x00,0x00,0x00],
-        '$' => [0x18,0x18,0x7C,0xC6,0xC2,0xC0,0x7C,0x06,0x06,0x86,0xC6,0x7C,0x18,0x18,0x00,0x00],
-        '%' => [0x00,0x00,0x00,0xC6,0xCC,0x18,0x30,0x60,0xC6,0x86,0x00,0x00,0x00,0x00,0x00,0x00],
-        '&' => [0x00,0x00,0x38,0x6C,0x6C,0x38,0x76,0xDC,0xCC,0xCC,0xCC,0x76,0x00,0x00,0x00,0x00],
-        '\'' => [0x00,0x30,0x30,0x60,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00],
-        '(' => [0x00,0x00,0x18,0x30,0x60,0x60,0x60,0x60,0x60,0x60,0x30,0x18,0x00,0x00,0x00,0x00],
-        ')' => [0x00,0x00,0x60,0x30,0x18,0x18,0x18,0x18,0x18,0x18,0x30,0x60,0x00,0x00,0x00,0x00],
-        '*' => [0x00,0x00,0x00,0x00,0x66,0x3C,0xFF,0x3C,0x66,0x00,0x00,0x00,0x00,0x00,0x00,0x00],
-        '+' => [0x00,0x00,0x00,0x00,0x18,0x18,0x7E,0x18,0x18,0x00,0x00,0x00,0x00,0x00,0x00,0x00],
-        ',' => [0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x18,0x18,0x30,0x00,0x00,0x00],
-        '-' => [0x00,0x00,0x00,0x00,0x00,0x00,0xFE,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00],
-        '.' => [0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x18,0x18,0x00,0x00,0x00,0x00],
-        '/' => [0x00,0x00,0x02,0x06,0x0C,0x18,0x30,0x60,0xC0,0x80,0x00,0x00,0x00,0x00,0x00,0x00],
-        '0' => [0x00,0x00,0x7C,0xC6,0xC6,0xCE,0xDE,0xF6,0xE6,0xC6,0xC6,0x7C,0x00,0x00,0x00,0x00],
-        '1' => [0x00,0x00,0x18,0x38,0x78,0x18,0x18,0x18,0x18,0x18,0x18,0x7E,0x00,0x00,0x00,0x00],
-        '2' => [0x00,0x00,0x7C,0xC6,0x06,0x0C,0x18,0x30,0x60,0xC0,0xC6,0xFE,0x00,0x00,0x00,0x00],
-        '3' => [0x00,0x00,0x7C,0xC6,0x06,0x06,0x3C,0x06,0x06,0x06,0xC6,0x7C,0x00,0x00,0x00,0x00],
-        '4' => [0x00,0x00,0x0C,0x1C,0x3C,0x6C,0xCC,0xFE,0x0C,0x0C,0x0C,0x1E,0x00,0x00,0x00,0x00],
-        '5' => [0x00,0x00,0xFE,0xC0,0xC0,0xC0,0xFC,0x06,0x06,0x06,0xC6,0x7C,0x00,0x00,0x00,0x00],
-        '6' => [0x00,0x00,0x38,0x60,0xC0,0xC0,0xFC,0xC6,0xC6,0xC6,0xC6,0x7C,0x00,0x00,0x00,0x00],
-        '7' => [0x00,0x00,0xFE,0xC6,0x06,0x06,0x0C,0x18,0x30,0x30,0x30,0x30,0x00,0x00,0x00,0x00],
-        '8' => [0x00,0x00,0x7C,0xC6,0xC6,0xC6,0x7C,0xC6,0xC6,0xC6,0xC6,0x7C,0x00,0x00,0x00,0x00],
-        '9' => [0x00,0x00,0x7C,0xC6,0xC6,0xC6,0x7E,0x06,0x06,0x06,0x0C,0x78,0x00,0x00,0x00,0x00],
-        ':' => [0x00,0x00,0x00,0x00,0x18,0x18,0x00,0x00,0x00,0x18,0x18,0x00,0x00,0x00,0x00,0x00],
-        ';' => [0x00,0x00,0x00,0x00,0x18,0x18,0x00,0x00,0x00,0x18,0x18,0x30,0x00,0x00,0x00,0x00],
-        '<' => [0x00,0x00,0x06,0x0C,0x18,0x30,0x60,0x30,0x18,0x0C,0x06,0x00,0x00,0x00,0x00,0x00],
-        '=' => [0x00,0x00,0x00,0x00,0x00,0x7E,0x00,0x7E,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00],
-        '>' => [0x00,0x00,0x60,0x30,0x18,0x0C,0x06,0x0C,0x18,0x30,0x60,0x00,0x00,0x00,0x00,0x00],
-        '?' => [0x00,0x00,0x7C,0xC6,0xC6,0x0C,0x18,0x18,0x18,0x00,0x18,0x18,0x00,0x00,0x00,0x00],
-        '@' => [0x00,0x00,0x7C,0xC6,0xC6,0xDE,0xDE,0xDE,0xDE,0xC0,0xC0,0x7C,0x00,0x00,0x00,0x00],
-        'A' => [0x00,0x00,0x38,0x6C,0xC6,0xC6,0xFE,0xC6,0xC6,0xC6,0xC6,0xC6,0x00,0x00,0x00,0x00],
-        'B' => [0x00,0x00,0xFC,0x66,0x66,0x66,0x7C,0x66,0x66,0x66,0x66,0xFC,0x00,0x00,0x00,0x00],
-        'C' => [0x00,0x00,0x3C,0x66,0xC2,0xC0,0xC0,0xC0,0xC0,0xC2,0x66,0x3C,0x00,0x00,0x00,0x00],
-        'D' => [0x00,0x00,0xF8,0x6C,0x66,0x66,0x66,0x66,0x66,0x66,0x6C,0xF8,0x00,0x00,0x00,0x00],
-        'E' => [0x00,0x00,0xFE,0x66,0x62,0x68,0x78,0x68,0x60,0x62,0x66,0xFE,0x00,0x00,0x00,0x00],
-        'F' => [0x00,0x00,0xFE,0x66,0x62,0x68,0x78,0x68,0x60,0x60,0x60,0xF0,0x00,0x00,0x00,0x00],
-        'G' => [0x00,0x00,0x3C,0x66,0xC2,0xC0,0xC0,0xDE,0xC6,0xC6,0x66,0x3A,0x00,0x00,0x00,0x00],
-        'H' => [0x00,0x00,0xC6,0xC6,0xC6,0xC6,0xFE,0xC6,0xC6,0xC6,0xC6,0xC6,0x00,0x00,0x00,0x00],
-        'I' => [0x00,0x00,0x3C,0x18,0x18,0x18,0x18,0x18,0x18,0x18,0x18,0x3C,0x00,0x00,0x00,0x00],
-        'J' => [0x00,0x00,0x1E,0x0C,0x0C,0x0C,0x0C,0x0C,0xCC,0xCC,0xCC,0x78,0x00,0x00,0x00,0x00],
-        'K' => [0x00,0x00,0xE6,0x66,0x6C,0x6C,0x78,0x78,0x6C,0x66,0x66,0xE6,0x00,0x00,0x00,0x00],
-        'L' => [0x00,0x00,0xF0,0x60,0x60,0x60,0x60,0x60,0x60,0x62,0x66,0xFE,0x00,0x00,0x00,0x00],
-        'M' => [0x00,0x00,0xC6,0xEE,0xFE,0xFE,0xD6,0xC6,0xC6,0xC6,0xC6,0xC6,0x00,0x00,0x00,0x00],
-        'N' => [0x00,0x00,0xC6,0xE6,0xF6,0xFE,0xDE,0xCE,0xC6,0xC6,0xC6,0xC6,0x00,0x00,0x00,0x00],
-        'O' => [0x00,0x00,0x7C,0xC6,0xC6,0xC6,0xC6,0xC6,0xC6,0xC6,0xC6,0x7C,0x00,0x00,0x00,0x00],
-        'P' => [0x00,0x00,0xFC,0x66,0x66,0x66,0x7C,0x60,0x60,0x60,0x60,0xF0,0x00,0x00,0x00,0x00],
-        'Q' => [0x00,0x00,0x7C,0xC6,0xC6,0xC6,0xC6,0xC6,0xC6,0xD6,0xDE,0x7C,0x0C,0x0E,0x00,0x00],
-        'R' => [0x00,0x00,0xFC,0x66,0x66,0x66,0x7C,0x6C,0x66,0x66,0x66,0xE6,0x00,0x00,0x00,0x00],
-        'S' => [0x00,0x00,0x7C,0xC6,0xC6,0x60,0x38,0x0C,0x06,0xC6,0xC6,0x7C,0x00,0x00,0x00,0x00],
-        'T' => [0x00,0x00,0xFF,0xDB,0x99,0x18,0x18,0x18,0x18,0x18,0x18,0x3C,0x00,0x00,0x00,0x00],
-        'U' => [0x00,0x00,0xC6,0xC6,0xC6,0xC6,0xC6,0xC6,0xC6,0xC6,0xC6,0x7C,0x00,0x00,0x00,0x00],
-        'V' => [0x00,0x00,0xC6,0xC6,0xC6,0xC6,0xC6,0xC6,0xC6,0x6C,0x38,0x10,0x00,0x00,0x00,0x00],
-        'W' => [0x00,0x00,0xC6,0xC6,0xC6,0xC6,0xC6,0xD6,0xD6,0xFE,0xEE,0x6C,0x00,0x00,0x00,0x00],
-        'X' => [0x00,0x00,0xC6,0xC6,0xC6,0x6C,0x38,0x38,0x6C,0xC6,0xC6,0xC6,0x00,0x00,0x00,0x00],
-        'Y' => [0x00,0x00,0xC6,0xC6,0xC6,0xC6,0x6C,0x38,0x18,0x18,0x18,0x3C,0x00,0x00,0x00,0x00],
-        'Z' => [0x00,0x00,0xFE,0xC6,0x86,0x0C,0x18,0x30,0x60,0xC2,0xC6,0xFE,0x00,0x00,0x00,0x00],
-        '[' => [0x00,0x00,0x3C,0x30,0x30,0x30,0x30,0x30,0x30,0x30,0x30,0x3C,0x00,0x00,0x00,0x00],
-        '\\' => [0x00,0x00,0x80,0xC0,0x60,0x30,0x18,0x0C,0x06,0x02,0x00,0x00,0x00,0x00,0x00,0x00],
-        ']' => [0x00,0x00,0x3C,0x0C,0x0C,0x0C,0x0C,0x0C,0x0C,0x0C,0x0C,0x3C,0x00,0x00,0x00,0x00],
-        '^' => [0x10,0x38,0x6C,0xC6,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00],
-        '_' => [0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0xFF,0x00,0x00,0x00],
-        '`' => [0x00,0x30,0x18,0x0C,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00],
-        'a' => [0x00,0x00,0x00,0x00,0x00,0x78,0x0C,0x7C,0xCC,0xCC,0xCC,0x76,0x00,0x00,0x00,0x00],
-        'b' => [0x00,0x00,0xE0,0x60,0x60,0x78,0x6C,0x66,0x66,0x66,0x66,0x7C,0x00,0x00,0x00,0x00],
-        'c' => [0x00,0x00,0x00,0x00,0x00,0x7C,0xC6,0xC0,0xC0,0xC0,0xC6,0x7C,0x00,0x00,0x00,0x00],
-        'd' => [0x00,0x00,0x1C,0x0C,0x0C,0x3C,0x6C,0xCC,0xCC,0xCC,0xCC,0x76,0x00,0x00,0x00,0x00],
-        'e' => [0x00,0x00,0x00,0x00,0x00,0x7C,0xC6,0xFE,0xC0,0xC0,0xC6,0x7C,0x00,0x00,0x00,0x00],
-        'f' => [0x00,0x00,0x1C,0x36,0x32,0x30,0x78,0x30,0x30,0x30,0x30,0x78,0x00,0x00,0x00,0x00],
-        'g' => [0x00,0x00,0x00,0x00,0x00,0x76,0xCC,0xCC,0xCC,0xCC,0xCC,0x7C,0x0C,0xCC,0x78,0x00],
-        'h' => [0x00,0x00,0xE0,0x60,0x60,0x6C,0x76,0x66,0x66,0x66,0x66,0xE6,0x00,0x00,0x00,0x00],
-        'i' => [0x00,0x00,0x18,0x18,0x00,0x38,0x18,0x18,0x18,0x18,0x18,0x3C,0x00,0x00,0x00,0x00],
-        'j' => [0x00,0x00,0x06,0x06,0x00,0x0E,0x06,0x06,0x06,0x06,0x06,0x06,0x66,0x66,0x3C,0x00],
-        'k' => [0x00,0x00,0xE0,0x60,0x60,0x66,0x6C,0x78,0x78,0x6C,0x66,0xE6,0x00,0x00,0x00,0x00],
-        'l' => [0x00,0x00,0x38,0x18,0x18,0x18,0x18,0x18,0x18,0x18,0x18,0x3C,0x00,0x00,0x00,0x00],
-        'm' => [0x00,0x00,0x00,0x00,0x00,0xEC,0xFE,0xD6,0xD6,0xD6,0xD6,0xC6,0x00,0x00,0x00,0x00],
-        'n' => [0x00,0x00,0x00,0x00,0x00,0xDC,0x66,0x66,0x66,0x66,0x66,0x66,0x00,0x00,0x00,0x00],
-        'o' => [0x00,0x00,0x00,0x00,0x00,0x7C,0xC6,0xC6,0xC6,0xC6,0xC6,0x7C,0x00,0x00,0x00,0x00],
-        'p' => [0x00,0x00,0x00,0x00,0x00,0xDC,0x66,0x66,0x66,0x66,0x66,0x7C,0x60,0x60,0xF0,0x00],
-        'q' => [0x00,0x00,0x00,0x00,0x00,0x76,0xCC,0xCC,0xCC,0xCC,0xCC,0x7C,0x0C,0x0C,0x1E,0x00],
-        'r' => [0x00,0x00,0x00,0x00,0x00,0xDC,0x76,0x66,0x60,0x60,0x60,0xF0,0x00,0x00,0x00,0x00],
-        's' => [0x00,0x00,0x00,0x00,0x00,0x7C,0xC6,0x60,0x38,0x0C,0xC6,0x7C,0x00,0x00,0x00,0x00],
-        't' => [0x00,0x00,0x10,0x30,0x30,0xFC,0x30,0x30,0x30,0x30,0x36,0x1C,0x00,0x00,0x00,0x00],
-        'u' => [0x00,0x00,0x00,0x00,0x00,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0x76,0x00,0x00,0x00,0x00],
-        'v' => [0x00,0x00,0x00,0x00,0x00,0xC6,0xC6,0xC6,0xC6,0xC6,0x6C,0x38,0x00,0x00,0x00,0x00],
-        'w' => [0x00,0x00,0x00,0x00,0x00,0xC6,0xC6,0xC6,0xD6,0xD6,0xFE,0x6C,0x00,0x00,0x00,0x00],
-        'x' => [0x00,0x00,0x00,0x00,0x00,0xC6,0x6C,0x38,0x38,0x38,0x6C,0xC6,0x00,0x00,0x00,0x00],
-        'y' => [0x00,0x00,0x00,0x00,0x00,0xC6,0xC6,0xC6,0xC6,0xC6,0xC6,0x7E,0x06,0x0C,0xF8,0x00],
-        'z' => [0x00,0x00,0x00,0x00,0x00,0xFE,0xCC,0x18,0x30,0x60,0xC6,0xFE,0x00,0x00,0x00,0x00],
-        '{' => [0x00,0x00,0x0E,0x18,0x18,0x18,0x70,0x18,0x18,0x18,0x18,0x0E,0x00,0x00,0x00,0x00],
-        '|' => [0x00,0x00,0x18,0x18,0x18,0x18,0x00,0x18,0x18,0x18,0x18,0x18,0x00,0x00,0x00,0x00],
-        '}' => [0x00,0x00,0x70,0x18,0x18,0x18,0x0E,0x18,0x18,0x18,0x18,0x70,0x00,0x00,0x00,0x00],
-        '~' => [0x00,0x00,0x76,0xDC,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00],
-        '\u{00B7}' => [0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x18,0x18,0x00,0x00,0x00,0x00,0x00,0x00,0x00],
-        '\u{201A}' => [0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x18,0x18,0x30,0x00,0x00,0x00],
-        '\u{00B4}' => [0x00,0x00,0x0C,0x18,0x30,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00],
-        '\u{00AF}' => [0x00,0x00,0x00,0x7E,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00],
-        '\u{00B8}' => [0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x18,0x08,0x1C,0x00,0x00,0x00],
-        '\u{201E}' => [0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x6C,0x6C,0xD8,0x00,0x00,0x00],
-        '\u{00B0}' => [0x00,0x00,0x38,0x6C,0x6C,0x38,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00],
-        '\u{2018}' => [0x00,0x0C,0x18,0x30,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00],
-        '\u{2019}' => [0x00,0x30,0x18,0x0C,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00],
-        '\u{201C}' => [0x00,0x00,0x6C,0x6C,0x36,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00],
-        '\u{201D}' => [0x00,0x00,0x36,0x36,0x6C,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00],
-        '\u{00B2}' => [0x00,0x00,0x38,0x04,0x18,0x20,0x3C,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00],
-        '\u{00B3}' => [0x00,0x00,0x38,0x04,0x18,0x04,0x38,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00],
-        '\u{2013}' => [0x00,0x00,0x00,0x00,0x00,0x00,0x7E,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00],
-        '\u{2026}' => [0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x54,0x54,0x54,0x00,0x00,0x00],
-        '\u{00A7}' => [0x00,0x00,0x3C,0x66,0x60,0x38,0x6C,0x66,0x0C,0x18,0x66,0x3C,0x00,0x00,0x00,0x00],
-        '\u{00A9}' => [0x00,0x00,0x38,0x44,0x82,0xBA,0xA2,0xA2,0xBA,0x82,0x44,0x38,0x00,0x00,0x00,0x00],
-        '\u{00AE}' => [0x00,0x00,0x38,0x44,0xBA,0x92,0xBA,0x92,0x44,0x38,0x00,0x00,0x00,0x00,0x00,0x00],
-        '\u{2122}' => [0x00,0x00,0xFE,0x92,0x92,0x92,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00],
-        _   => [0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF],
-    }
-}
-
-const BLACK_HOLE_ART: &str = include_str!("blackhole_art.txt");
-
-static mut FB_ADDR: u64 = 0;
-static mut FB_WIDTH: u64 = 0;
-static mut FB_HEIGHT: u64 = 0;
-static mut FB_PITCH: u64 = 0;
-static mut FB_BPP: u16 = 0;
-static mut CURSOR_X: u64 = 0;
-static mut CURSOR_Y: u64 = 0;
-static mut FB_OK: bool = false;
-
-fn init_framebuffer() {
-    unsafe {
-        serial_write("FB: Checking framebuffer request...\n");
-        let resp_ptr = LIMINE_FRAMEBUFFER_REQUEST.response;
-        
-        serial_write("FB: response ptr = ");
-        serial_write_u64_hex(resp_ptr);
-        serial_write("\n");
-
-        if resp_ptr == 0 {
-            serial_write("FB: ERROR - response is NULL!\n");
-            return;
-        }
-
-        let fb_resp = &*(resp_ptr as *const LimineFramebufferResponse);
-        serial_write("FB: framebuffer_count = ");
-        serial_write_u64_hex(fb_resp.framebuffer_count);
-        serial_write("\n");
-
-        if fb_resp.framebuffer_count == 0 {
-            serial_write("FB: ERROR - no framebuffers!\n");
-            return;
-        }
-
-        let fb_ptr_addr = fb_resp.framebuffers as *const u64;
-        let fb_ptr = core::ptr::read_unaligned(fb_ptr_addr);
-        serial_write("FB: framebuffer[0] ptr = ");
-        serial_write_u64_hex(fb_ptr);
-        serial_write("\n");
-
-        let fb = &*(fb_ptr as *const LimineFramebuffer);
-        FB_ADDR = fb.address;
-        FB_WIDTH = fb.width;
-        FB_HEIGHT = fb.height;
-        FB_PITCH = fb.pitch;
-        FB_BPP = fb.bpp;
-        FB_OK = true;
-
-        serial_write("FB: address = ");
-        serial_write_u64_hex(FB_ADDR);
-        serial_write("\n");
-        serial_write("FB: width = ");
-        serial_write_u64_hex(FB_WIDTH);
-        serial_write("\n");
-        serial_write("FB: height = ");
-        serial_write_u64_hex(FB_HEIGHT);
-        serial_write("\n");
-        serial_write("FB: pitch = ");
-        serial_write_u64_hex(FB_PITCH);
-        serial_write("\n");
-        serial_write("FB: bpp = ");
-        serial_write_u64_hex(FB_BPP as u64);
-        serial_write("\n");
-
-        for y in 0..FB_HEIGHT {
-            for x in 0..FB_WIDTH {
-                put_pixel(x, y, 0, 0, 0);
-            }
-        }
-    }
-}
-
-fn put_pixel(x: u64, y: u64, r: u8, g: u8, b: u8) {
-    unsafe {
-        if !FB_OK { return; }
-        if x >= FB_WIDTH || y >= FB_HEIGHT { return; }
-        let bytes_per_pixel = (FB_BPP as u64) / 8;
-        let offset = y * FB_PITCH + x * bytes_per_pixel;
-        let pixel = (FB_ADDR as *mut u8).add(offset as usize);
-        core::ptr::write_volatile(pixel, b);
-        core::ptr::write_volatile(pixel.add(1), g);
-        core::ptr::write_volatile(pixel.add(2), r);
-        if bytes_per_pixel >= 4 {
-            core::ptr::write_volatile(pixel.add(3), 0);
-        }
-    }
-}
-
-fn draw_char(c: char, px: u64, py: u64, r: u8, g: u8, b: u8) {
-    let glyph = get_char_glyph(c);
-    for row in 0..16u64 {
-        let bits = glyph[row as usize];
-        for col in 0..8u64 {
-            if bits & (0x80 >> col) != 0 {
-                put_pixel(px + col, py + row, r, g, b);
-            }
-        }
-    }
-}
-
-fn draw_char_scaled(c: char, px: u64, py: u64, r: u8, g: u8, b: u8, scale: u64) {
-    let glyph = get_char_glyph(c);
-    for row in 0..16u64 {
-        let bits = glyph[row as usize];
-        for col in 0..8u64 {
-            if bits & (0x80 >> col) != 0 {
-                for sy in 0..scale {
-                    for sx in 0..scale {
-                        put_pixel(px + col * scale + sx, py + row * scale + sy, r, g, b);
-                    }
-                }
-            }
-        }
-    }
-}
-
-fn draw_braille_char(c: char, px: u64, py: u64, r: u8, g: u8, b: u8) {
-    let cp = c as u32;
-    if cp < 0x2800 || cp > 0x28FF { return; }
-    let p = (cp - 0x2800) as u8;
-    if p == 0 { return; }
-
-    let bits: [(u8, u64, u64); 8] = [
-        (0x01, 0, 0), (0x02, 0, 1), (0x04, 0, 2), (0x08, 1, 0),
-        (0x10, 1, 1), (0x20, 1, 2), (0x40, 0, 3), (0x80, 1, 3),
-    ];
-    for &(bit, col, row) in &bits {
-        if p & bit != 0 {
-            let x0 = if col == 0 { 0 } else { 5 };
-            let y0 = row * 4;
-            for dy in 0..4u64 {
-                for dx in 0..3u64 {
-                    put_pixel(px + x0 + dx, py + y0 + dy, r, g, b);
-                }
-            }
-        }
-    }
-}
-
-fn fb_write_char(c: char) {
-    unsafe {
-        if !FB_OK { return; }
-        
-        if c == '\n' {
-            CURSOR_X = 0;
-            CURSOR_Y += FONT_HEIGHT;
-            if CURSOR_Y + FONT_HEIGHT > FB_HEIGHT {
-                let copy_size = (FB_HEIGHT - FONT_HEIGHT) * FB_PITCH;
-                let src = (FB_ADDR as *const u8).add((FONT_HEIGHT * FB_PITCH) as usize);
-                let dst = FB_ADDR as *mut u8;
-                core::ptr::copy(src, dst, copy_size as usize);
-                let clear_start = (FB_HEIGHT - FONT_HEIGHT) * FB_PITCH;
-                for i in 0..(FONT_HEIGHT * FB_PITCH) {
-                    core::ptr::write_volatile((FB_ADDR as *mut u8).add((clear_start + i) as usize), 0);
-                }
-                CURSOR_Y -= FONT_HEIGHT;
-            }
-            return;
-        }
-        
-        draw_char(c, CURSOR_X, CURSOR_Y, 0x00, 0xFF, 0x55);
-        CURSOR_X += FONT_WIDTH;
-        
-        if CURSOR_X + FONT_WIDTH > FB_WIDTH {
-            fb_write_char('\n');
-        }
-    }
-}
-
-fn fb_write(s: &str) {
-    for c in s.chars() {
-        fb_write_char(c);
-    }
-}
-
-fn serial_write_u64_hex(val: u64) {
+pub fn serial_write_u64_hex(val: u64) {
     serial_write("0x");
     let mut started = false;
     for i in (0..16).rev() {
@@ -427,64 +131,575 @@ fn serial_write_u64_hex(val: u64) {
     }
 }
 
-fn draw_blackhole_banner() {
+fn init_framebuffer() -> bool {
     unsafe {
-        if !FB_OK { return; }
+        serial_write("FB: Checking framebuffer request...\n");
+        let resp_ptr = LIMINE_FRAMEBUFFER_REQUEST.response;
+
+        if resp_ptr == 0 {
+            serial_write("FB: ERROR - response is NULL!\n");
+            return false;
+        }
+
+        let fb_resp = &*(resp_ptr as *const LimineFramebufferResponse);
+
+        if fb_resp.framebuffer_count == 0 {
+            serial_write("FB: ERROR - no framebuffers!\n");
+            return false;
+        }
+
+        let fb_ptr_addr = fb_resp.framebuffers as *const u64;
+        let fb_ptr = core::ptr::read_unaligned(fb_ptr_addr);
+        let fb = &*(fb_ptr as *const LimineFramebuffer);
+
+        serial_write("FB: address = ");
+        serial_write_u64_hex(fb.address);
+        serial_write("\nFB: width = ");
+        serial_write_u64_hex(fb.width);
+        serial_write("\nFB: height = ");
+        serial_write_u64_hex(fb.height);
+        serial_write("\n");
+
+        fb::init(fb.address, fb.width, fb.height, fb.pitch, fb.bpp);
+        true
     }
+}
 
-    let scale: u64 = 2;
-    let scaled_w = 8 * scale;
-    let scaled_h = 16 * scale;
-
-    let mut max_cols: u64 = 0;
-    let mut line_count: u64 = 0;
-    let mut cur_cols: u64 = 0;
-    for c in BLACK_HOLE_ART.chars() {
+fn show_blackhole_art() {
+    let art = include_str!("blackhole_art.txt");
+    let sw = fb::width() as i64;
+    let sh = fb::height() as i64;
+    
+    fb::clear_screen(fb::Color::BLACK);
+    
+    // Calculate art dimensions (braille chars are ~8px wide, ~16px tall)
+    let lines: &str = art;
+    let mut line_count = 0i64;
+    let mut max_cols = 0i64;
+    let mut cur_cols = 0i64;
+    for c in lines.chars() {
         if c == '\n' {
+            line_count += 1;
             if cur_cols > max_cols { max_cols = cur_cols; }
             cur_cols = 0;
-            line_count += 1;
         } else {
             cur_cols += 1;
         }
     }
-    if cur_cols > 0 {
-        if cur_cols > max_cols { max_cols = cur_cols; }
-        line_count += 1;
-    }
-
-    let bh_width = max_cols * 8;
-    let bh_height = line_count * 16;
+    if cur_cols > 0 { line_count += 1; if cur_cols > max_cols { max_cols = cur_cols; } }
     
-    let total_width = scaled_w + bh_width + 4 * scaled_w;
+    let art_w = max_cols * 8;
+    let art_h = line_count * 16;
+    // Position art vertically centered in upper half
+    let mut start_y = (sh / 2 - art_h) / 2 + 10;
+    if start_y < 10 { start_y = 10; }
     
-    let fb_w = unsafe { FB_WIDTH };
-    let start_x = if fb_w > total_width { (fb_w - total_width) / 2 } else { 0 };
-    let fb_h = unsafe { FB_HEIGHT };
-    let start_y = if fb_h > bh_height { (fb_h - bh_height) / 2 } else { 20 };
-
-    let text_y = start_y + (bh_height - scaled_h) / 2;
-    draw_char_scaled('D', start_x, text_y, 0x00, 0xFF, 0x55, scale);
-
-    let bh_start_x = start_x + scaled_w;
-    let mut cx: u64 = 0;
-    let mut cy: u64 = 0;
-    for c in BLACK_HOLE_ART.chars() {
+    // Draw "D" to the left of the blackhole, then art, then "omedOS" to the right
+    // Create "D" + art + "omedOS" inline
+    let text_scale = 2i64;
+    // Scaled char width: 8px * scale
+    let prefix_w = 8 * text_scale; // "D" scaled = 16px
+    let suffix_w = 6 * 8 * text_scale; // "omedOS" scaled = 96px (6 chars * 16px each)
+    // Total width: prefix + art + suffix
+    let total_w = prefix_w + art_w + suffix_w;
+    let total_start_x = (sw - total_w) / 2;
+    
+    // Draw "D" vertically centered with the art, scaled 2x and white
+    let text_h = 16 * text_scale; // scaled text height
+    let prefix_x = total_start_x;
+    let prefix_y = start_y + (art_h - text_h) / 2;
+    fb::draw_char_scaled('D', prefix_x, prefix_y, fb::Color::WHITE, None, text_scale);
+    
+    // Draw the blackhole art
+    let art_start_x = total_start_x + prefix_w;
+    let mut cx = art_start_x;
+    let mut cy = start_y;
+    for c in lines.chars() {
         if c == '\n' {
-            cx = 0;
-            cy += 1;
-        } else if c as u32 >= 0x2800 && c as u32 <= 0x28FF {
-            draw_braille_char(c, bh_start_x + cx * 8, start_y + cy * 16, 0x00, 0xFF, 0x55);
-            cx += 1;
+            cx = art_start_x;
+            cy += 16;
         } else {
-            cx += 1;
+            fb::draw_braille_char(c, cx, cy, fb::Color::new(80, 40, 120));
+            cx += 8;
         }
     }
+    
+    // Draw "omedOS" to the right of the art, vertically centered, scaled 2x and white
+    let suffix_x = art_start_x + art_w;
+    let suffix_y = start_y + (art_h - text_h) / 2;
+    let chars = ['o', 'm', 'e', 'd', 'O', 'S'];
+    for (i, &ch) in chars.iter().enumerate() {
+        fb::draw_char_scaled(ch, suffix_x + (i as i64) * 8 * text_scale, suffix_y, fb::Color::WHITE, None, text_scale);
+    }
+}
 
-    let omed_x = bh_start_x + bh_width;
-    let omed_text = "OMED";
-    for (i, ch) in omed_text.chars().enumerate() {
-        draw_char_scaled(ch, omed_x + (i as u64) * scaled_w, text_y, 0x00, 0xFF, 0x55, scale);
+const MENU_ITEMS: [&str; 5] = [
+    "1. Play Bad Apple",
+    "2. Calculator",
+    "3. System Info",
+    "4. Open Desktop [glitchy]",
+    "5. Shutdown",
+];
+
+fn menu_y_start() -> i64 {
+    fb::height() as i64 / 2 + 40
+}
+
+fn draw_menu(selected: usize) {
+    let sw = fb::width() as i64;
+    let menu_y = menu_y_start();
+    let line_height = 24;
+    
+    // Clear menu area only
+    fb::fill_rect(0, menu_y - 10, sw, (MENU_ITEMS.len() as i64) * line_height + 30, fb::Color::BLACK);
+    
+    for (i, item) in MENU_ITEMS.iter().enumerate() {
+        let iy = menu_y + (i as i64) * line_height;
+        let color = if i == selected { fb::Color::YELLOW } else { fb::Color::LIGHT_GRAY };
+        
+        if i == selected {
+            fb::fill_rect(sw / 2 - 140, iy - 2, 280, 18, fb::Color::new(40, 40, 80));
+            fb::draw_text(">", sw / 2 - 150, iy + 1, fb::Color::YELLOW, None);
+        }
+        
+        let tw = fb::text_width(item);
+        fb::draw_text(item, (sw - tw) / 2, iy, color, None);
+    }
+    
+    let hint = "Use arrow keys or press 1-5";
+    let hw = fb::text_width(hint);
+    fb::draw_text(hint, (sw - hw) / 2, menu_y + (MENU_ITEMS.len() as i64) * line_height + 10, fb::Color::GRAY, None);
+}
+
+/// Fast update: only redraw the menu lines, not the blackhole art
+fn draw_menu_fast(selected: usize) {
+    let sw = fb::width() as i64;
+    let menu_y = menu_y_start();
+    let line_height = 24;
+    
+    for (i, item) in MENU_ITEMS.iter().enumerate() {
+        let iy = menu_y + (i as i64) * line_height;
+        // Clear just this line
+        fb::fill_rect(0, iy - 2, sw, 20, fb::Color::BLACK);
+        let color = if i == selected { fb::Color::YELLOW } else { fb::Color::LIGHT_GRAY };
+        
+        if i == selected {
+            fb::fill_rect(sw / 2 - 140, iy - 2, 280, 18, fb::Color::new(40, 40, 80));
+            fb::draw_text(">", sw / 2 - 150, iy + 1, fb::Color::YELLOW, None);
+        }
+        
+        let tw = fb::text_width(item);
+        fb::draw_text(item, (sw - tw) / 2, iy, color, None);
+    }
+}
+
+fn show_info_screen() {
+    let sw = fb::width() as i64;
+    let sh = fb::height() as i64;
+    
+    fb::clear_screen(fb::Color::BLACK);
+    
+    let lines = [
+        "=== DoomedOS System Info ===",
+        "",
+        "OS:      DoomedOS v1.0",
+        "Kernel:  Rust bare-metal x86_64",
+        "Boot:    Limine bootloader",
+        "Display: Framebuffer (BGRA)",
+        "Input:   PS/2 Keyboard + Mouse",
+        "",
+        "Features:",
+        "  - Window Manager",
+        "  - Desktop Environment",
+        "  - Bad Apple Video Player",
+        "  - Text-based Menu System",
+        "  - Calculator",
+        "",
+        "Built with love and Rust <3",
+        "",
+        "Press any key to return...",
+    ];
+    
+    let start_y = (sh - (lines.len() as i64) * 20) / 2;
+    for (i, line) in lines.iter().enumerate() {
+        let ly = start_y + (i as i64) * 20;
+        let color = if i == 0 { fb::Color::CYAN }
+            else if line.starts_with("  -") { fb::Color::GREEN }
+            else { fb::Color::WHITE };
+        let tw = fb::text_width(line);
+        fb::draw_text(line, (sw - tw) / 2, ly, color, None);
+    }
+}
+
+fn run_calculator() {
+    let sw = fb::width() as i64;
+    let sh = fb::height() as i64;
+    
+    fb::clear_screen(fb::Color::BLACK);
+    
+    let title = "=== DoomedOS Calculator ===";
+    let tw = fb::text_width(title);
+    fb::draw_text(title, (sw - tw) / 2, 40, fb::Color::CYAN, None);
+    
+    let mut display: i64 = 0;
+    let mut prev: i64 = 0;
+    let mut op: u8 = b'+';
+    let mut new_num = true;
+    let mut running = true;
+    
+    let btn_labels = ["7", "8", "9", "/", "4", "5", "6", "*", "1", "2", "3", "-", "0", "C", "=", "+"];
+    
+    let btn_start_y: i64 = 140;
+    let btn_w: i64 = 60;
+    let btn_h: i64 = 36;
+    let gap: i64 = 6;
+    let grid_w = 4 * btn_w + 3 * gap;
+    let btn_start_x = (sw - grid_w) / 2;
+    
+    let calc_draw = |display: i64, btn_labels: &[&str; 16]| {
+        // Draw display
+        fb::fill_rect(sw / 2 - 150, 80, 300, 40, fb::Color::new(20, 40, 20));
+        fb::draw_rect(sw / 2 - 150, 80, 300, 40, fb::Color::GREEN);
+        
+        let mut num_buf = [0u8; 20];
+        let mut len = 0;
+        let mut v = display.unsigned_abs();
+        if display < 0 { num_buf[0] = b'-'; len = 1; }
+        let start = len;
+        if v == 0 { num_buf[len] = b'0'; len += 1; }
+        while v > 0 && len < 19 {
+            for j in (start..len).rev() { num_buf[j + 1] = num_buf[j]; }
+            num_buf[start] = b'0' + (v % 10) as u8;
+            len += 1;
+            v /= 10;
+        }
+        let display_str = unsafe { core::str::from_utf8_unchecked(&num_buf[..len]) };
+        let dw = fb::text_width(display_str);
+        fb::draw_text(display_str, sw / 2 + 140 - dw - 8, 92, fb::Color::GREEN, None);
+        
+        // Draw buttons
+        for row in 0..4i64 {
+            for col in 0..4i64 {
+                let idx = (row * 4 + col) as usize;
+                let bx = btn_start_x + col * (btn_w + gap);
+                let by = btn_start_y + row * (btn_h + gap);
+                let btn = btn_labels[idx];
+                let color = if btn == "=" { fb::Color::new(40, 120, 40) }
+                    else if btn == "C" { fb::Color::new(120, 40, 40) }
+                    else { fb::Color::new(50, 50, 70) };
+                fb::fill_rect(bx, by, btn_w, btn_h, color);
+                fb::draw_rect(bx, by, btn_w, btn_h, fb::Color::GRAY);
+                let ttw = fb::text_width(btn);
+                fb::draw_text(btn, bx + (btn_w - ttw) / 2, by + 10, fb::Color::WHITE, None);
+            }
+        }
+    };
+    
+    calc_draw(display, &btn_labels);
+    
+    let esc_hint = "Press ESC or click outside to return";
+    let hw = fb::text_width(esc_hint);
+    fb::draw_text(esc_hint, (sw - hw) / 2, btn_start_y + 4 * (btn_h + gap) + 20, fb::Color::GRAY, None);
+    
+    // Mouse cursor with save/restore to avoid ghost copies
+    const CURSOR_SIZE: i64 = 9;
+    let mut last_mx: i64 = -1;
+    let mut last_my: i64 = -1;
+    // Save buffer for pixels under cursor area (CURSOR_SIZE x CURSOR_SIZE)
+    let mut saved_pixels = [[fb::Color::BLACK; CURSOR_SIZE as usize]; CURSOR_SIZE as usize];
+    let mut has_saved = false;
+    
+    let erase_cursor = |has_saved: bool, saved: &[[fb::Color; CURSOR_SIZE as usize]; CURSOR_SIZE as usize], ox: i64, oy: i64| {
+        if has_saved {
+            for dy in 0..CURSOR_SIZE {
+                for dx in 0..CURSOR_SIZE {
+                    let px = ox + dx;
+                    let py = oy + dy;
+                    if px >= 0 && py >= 0 && px < sw && py < sh {
+                        fb::put_pixel(px, py, saved[dy as usize][dx as usize]);
+                    }
+                }
+            }
+        }
+    };
+    
+    let save_pixels = |saved: &mut [[fb::Color; CURSOR_SIZE as usize]; CURSOR_SIZE as usize], ox: i64, oy: i64| {
+        for dy in 0..CURSOR_SIZE {
+            for dx in 0..CURSOR_SIZE {
+                let px = ox + dx;
+                let py = oy + dy;
+                if px >= 0 && py >= 0 && px < sw && py < sh {
+                    saved[dy as usize][dx as usize] = fb::get_pixel(px, py);
+                } else {
+                    saved[dy as usize][dx as usize] = fb::Color::BLACK;
+                }
+            }
+        }
+    };
+    
+    let draw_cursor = |mx: i64, my: i64| {
+        fb::put_pixel(mx, my, fb::Color::WHITE);
+        for i in 1..8 {
+            fb::put_pixel(mx + i, my + i, fb::Color::WHITE);
+            fb::put_pixel(mx, my + i, fb::Color::WHITE);
+            fb::put_pixel(mx + i, my, fb::Color::WHITE);
+        }
+    };
+    
+    // Draw initial cursor
+    {
+        let mx = input::mouse_x();
+        let my = input::mouse_y();
+        save_pixels(&mut saved_pixels, mx, my);
+        has_saved = true;
+        draw_cursor(mx, my);
+        last_mx = mx;
+        last_my = my;
+    }
+    
+    while running {
+        input::poll();
+        
+        let mx = input::mouse_x();
+        let my = input::mouse_y();
+        
+        // Update cursor position
+        if mx != last_mx || my != last_my {
+            // Erase old cursor by restoring saved pixels
+            erase_cursor(has_saved, &saved_pixels, last_mx, last_my);
+            // Save pixels under new cursor position
+            save_pixels(&mut saved_pixels, mx, my);
+            has_saved = true;
+            // Draw cursor at new position
+            draw_cursor(mx, my);
+            last_mx = mx;
+            last_my = my;
+        }
+        
+        // Handle mouse click on calculator buttons
+        if input::mouse_left_clicked() {
+            for row in 0..4i64 {
+                for col in 0..4i64 {
+                    let idx = (row * 4 + col) as usize;
+                    let bx = btn_start_x + col * (btn_w + gap);
+                    let by = btn_start_y + row * (btn_h + gap);
+                    if mx >= bx && mx < bx + btn_w && my >= by && my < by + btn_h {
+                        let btn = btn_labels[idx];
+                        if btn == "C" {
+                            display = 0;
+                            prev = 0;
+                            op = b'+';
+                            new_num = true;
+                        } else if btn == "=" {
+                            display = match op {
+                                b'+' => prev + display,
+                                b'-' => prev - display,
+                                b'*' => prev * display,
+                                b'/' => if display != 0 { prev / display } else { 0 },
+                                _ => display,
+                            };
+                            new_num = true;
+                        } else if btn == "+" || btn == "-" || btn == "*" || btn == "/" {
+                            prev = display;
+                            op = btn.as_bytes()[0];
+                            new_num = true;
+                        } else {
+                            // Digit
+                            let digit = (btn.as_bytes()[0] - b'0') as i64;
+                            if new_num {
+                                display = digit;
+                                new_num = false;
+                            } else {
+                                display = display * 10 + digit;
+                            }
+                        }
+                        calc_draw(display, &btn_labels);
+                        // Redraw ESC hint
+                        let hw = fb::text_width(esc_hint);
+                        fb::draw_text(esc_hint, (sw - hw) / 2, btn_start_y + 4 * (btn_h + gap) + 20, fb::Color::GRAY, None);
+                        break;
+                    }
+                }
+            }
+        }
+        
+        if let Some(key) = input::get_key() {
+            if key == input::KEY_ESC { running = false; break; }
+            let ch = input::scancode_to_char(key);
+            if let Some(c) = ch {
+                match c {
+                    '0'..='9' => {
+                        let digit = (c as u8 - b'0') as i64;
+                        if new_num {
+                            display = digit;
+                            new_num = false;
+                        } else {
+                            display = display * 10 + digit;
+                        }
+                        calc_draw(display, &btn_labels);
+                    }
+                    '+' | '-' | '*' | '/' => {
+                        prev = display;
+                        op = c as u8;
+                        new_num = true;
+                    }
+                    '=' | '\n' => {
+                        display = match op {
+                            b'+' => prev + display,
+                            b'-' => prev - display,
+                            b'*' => prev * display,
+                            b'/' => if display != 0 { prev / display } else { 0 },
+                            _ => display,
+                        };
+                        new_num = true;
+                        calc_draw(display, &btn_labels);
+                    }
+                    'c' | 'C' => {
+                        display = 0;
+                        prev = 0;
+                        op = b'+';
+                        new_num = true;
+                        calc_draw(display, &btn_labels);
+                    }
+                    _ => {}
+                }
+            }
+        }
+        
+        draw_cursor(mx, my);
+        
+        for _ in 0..5000 { core::hint::spin_loop(); }
+    }
+}
+
+fn show_bad_apple() {
+    // Play Bad Apple at native grid resolution, centered on screen
+    let sw = fb::width() as i64;
+    let sh = fb::height() as i64;
+    
+    // Native pixel size of the braille grid
+    let grid_pixel_w = (crate::bad_apple::grid_w() as i64) * 8;   // 640
+    let grid_pixel_h = (crate::bad_apple::grid_h() as i64) * 16;  // 480
+    
+    // Center the video with a small top bar for the hint
+    let vid_x = (sw - grid_pixel_w) / 2;
+    let vid_y = 18 + (sh - 18 - grid_pixel_h) / 2;
+    let vid_w = grid_pixel_w;
+    let vid_h = grid_pixel_h;
+    
+    // Clear screen once, draw hint
+    fb::clear_screen(fb::Color::BLACK);
+    let hint = "ESC to exit - Wait for it...";
+    fb::draw_text(hint, 8, 2, fb::Color::GRAY, None);
+    
+    crate::bad_apple::start();
+    
+    // Draw initial frame
+    crate::bad_apple::update_frame(vid_x, vid_y, vid_w, vid_h);
+    
+    loop {
+        input::poll();
+        
+        if let Some(key) = input::get_key() {
+            if key == input::KEY_ESC {
+                crate::bad_apple::stop();
+                break;
+            }
+        }
+        
+        // Update video frame
+        if !crate::bad_apple::is_playing() {
+            break;
+        }
+        crate::bad_apple::update_frame(vid_x, vid_y, vid_w, vid_h);
+        
+        for _ in 0..500 { core::hint::spin_loop(); }
+    }
+}
+
+fn show_main_menu() {
+    let mut selected: usize = 0;
+    let menu_count = 5;
+    let mut need_full_redraw = true;
+    
+    show_blackhole_art();
+    draw_menu(selected);
+    
+    loop {
+        input::poll();
+        
+        let mut menu_changed = false;
+        let mut launched = false;
+        
+        if let Some(key) = input::get_key() {
+            match key {
+                0x80 => { // UP arrow
+                    if selected > 0 { selected -= 1; menu_changed = true; }
+                }
+                0x81 => { // DOWN arrow
+                    if selected < menu_count - 1 { selected += 1; menu_changed = true; }
+                }
+                input::KEY_ENTER => { // Enter key
+                    launch_menu_item(selected);
+                    launched = true;
+                    need_full_redraw = true;
+                }
+                _ => {
+                    let ch = input::scancode_to_char(key);
+                    if let Some(c) = ch {
+                        match c {
+                            '1' => { selected = 0; launch_menu_item(selected); launched = true; need_full_redraw = true; }
+                            '2' => { selected = 1; launch_menu_item(selected); launched = true; need_full_redraw = true; }
+                            '3' => { selected = 2; launch_menu_item(selected); launched = true; need_full_redraw = true; }
+                            '4' => { selected = 3; launch_menu_item(selected); launched = true; need_full_redraw = true; }
+                            '5' => { selected = 4; launch_menu_item(selected); launched = true; need_full_redraw = true; }
+                            _ => {}
+                        }
+                    }
+                }
+            }
+        }
+        
+        if menu_changed {
+            // Fast update: only redraw the menu lines
+            draw_menu_fast(selected);
+        } else if need_full_redraw {
+            // Full redraw needed (after returning from a submenu)
+            show_blackhole_art();
+            draw_menu(selected);
+            need_full_redraw = false;
+        }
+        
+        for _ in 0..5000 { core::hint::spin_loop(); }
+    }
+}
+
+fn launch_menu_item(idx: usize) {
+    match idx {
+        0 => show_bad_apple(),
+        1 => run_calculator(),
+        2 => {
+            show_info_screen();
+            // Wait for any key press
+            loop {
+                input::poll();
+                if input::get_key().is_some() { break; }
+                for _ in 0..5000 { core::hint::spin_loop(); }
+            }
+        }
+        3 => {
+            desktop::run(); // This never returns
+        }
+        4 => {
+            fb::clear_screen(fb::Color::BLACK);
+            let sw = fb::width() as i64;
+            let sh = fb::height() as i64;
+            let msg = "Shutting down DoomedOS...";
+            let mw = fb::text_width(msg);
+            fb::draw_text(msg, (sw - mw) / 2, sh / 2, fb::Color::RED, None);
+            loop { core::hint::spin_loop(); }
+        }
+        _ => {}
     }
 }
 
@@ -492,38 +707,17 @@ fn draw_blackhole_banner() {
 pub extern "C" fn _start() -> ! {
     serial_init();
     serial_write("\nDoomedOS: _start reached!\n");
-    
-    init_framebuffer();
-    
-    if unsafe { FB_OK } {
-        serial_write("FB: Framebuffer initialized, drawing banner...\n");
-        
-        draw_blackhole_banner();
-        
-        fb_write("\n\nLimine has loaded the kernel into memory.\n");
-        fb_write("Framebuffer output is working.\n");
-        fb_write("DoomedOS is alive!\n");
-        
-        serial_write("FB: Banner drawn successfully.\n");
-        
-        outb(0x43, 0x34);
-        outb(0x40, 0xFF);
-        outb(0x40, 0xFF);
-        let mut last_h: u8 = 0xFF;
-        let mut wraps: u32 = 0;
-        while wraps < 55 {
-            outb(0x43, 0x00);
-            let _l = inb(0x40);
-            let h = inb(0x40);
-            if h != last_h {
-                last_h = h;
-                wraps += 1;
-            }
-        }
-        
-        bad_apple::play();
+
+    let fb_ok = init_framebuffer();
+
+    if fb_ok {
+        serial_write("FB: Initializing input...\n");
+        input::init();
+        serial_write("FB: Showing main menu...\n");
+        show_main_menu();
     } else {
-        serial_write("FB: Framebuffer NOT available. Output is serial only.\n");
+        serial_write("FB: Framebuffer NOT available.\n");
+        loop {}
     }
 
     loop {}
